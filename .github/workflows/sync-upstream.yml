@@ -1,0 +1,142 @@
+name: Sync upstream safely
+
+on:
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-upstream-master
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      status: ${{ steps.prepare.outputs.status }}
+      base_sha: ${{ steps.prepare.outputs.base_sha }}
+      candidate_sha: ${{ steps.prepare.outputs.candidate_sha }}
+      artifact_id: ${{ steps.artifact.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: master
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24.x
+      - name: Prepare a three-way merge without changing master
+        id: prepare
+        run: >-
+          node scripts/sync-upstream.mjs prepare
+          --worktree "$RUNNER_TEMP/sub-web-candidate"
+          --artifacts "$RUNNER_TEMP/upstream-sync"
+      - name: Save merge and conflict review artifacts
+        id: artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: upstream-sync-${{ github.run_id }}
+          path: ${{ runner.temp }}/upstream-sync/
+          retention-days: 30
+          if-no-files-found: warn
+      - name: Require review when merge or fork guard fails
+        if: steps.prepare.outputs.status == 'conflict' || steps.prepare.outputs.status == 'blocked'
+        run: |
+          echo 'Upstream needs review. master remains at the original fork commit.'
+          exit 1
+
+  validate:
+    needs: prepare
+    if: needs.prepare.outputs.status == 'ready'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.prepare.outputs.base_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24.x
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ needs.prepare.outputs.artifact_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/upstream-sync/
+      - name: Check exact merge parents and restore trusted fork contracts
+        run: >-
+          node scripts/sync-upstream.mjs validate
+          --worktree "$RUNNER_TEMP/sub-web-candidate"
+          --artifacts "$RUNNER_TEMP/upstream-sync"
+      - name: Install, lint, test, and build the candidate
+        working-directory: ${{ runner.temp }}/sub-web-candidate
+        run: |
+          yarn install --frozen-lockfile
+          yarn lint
+          node --test tests/subscription-workflows.test.mjs
+          node --test tests/sync-upstream.test.mjs
+          yarn build
+      - name: Verify browser behavior and fork defaults
+        working-directory: ${{ runner.temp }}/sub-web-candidate
+        run: |
+          npx playwright install --with-deps chromium
+          yarn test:e2e
+      - name: Save failed browser checks
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: upstream-sync-browser-report-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/sub-web-candidate/playwright-report/
+            ${{ runner.temp }}/sub-web-candidate/test-results/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  publish:
+    needs: [prepare, validate]
+    if: needs.prepare.outputs.status == 'ready' && needs.validate.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      # This checkout is the trusted pre-merge parent. Never execute candidate
+      # scripts, package lifecycle hooks, or upstream workflows with write access.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.prepare.outputs.base_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24.x
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ needs.prepare.outputs.artifact_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/upstream-sync/
+      - name: Recheck preservation and fast-forward master
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/sync-upstream.mjs publish --artifacts "$RUNNER_TEMP/upstream-sync"
+      - name: Start CI, Docker publication, and optional Cloudflare deployment
+        if: steps.publish.outputs.updated == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh workflow run build.yml --ref master
+          gh workflow run docker-build-push.yml --ref master
+          gh workflow run cloudflare-deploy.yml --ref master
