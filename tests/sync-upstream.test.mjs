@@ -36,8 +36,8 @@ function fixture(t) {
   git(upstream, 'config', 'core.autocrlf', 'false')
   write(upstream, 'src/config/remote-configs.js', configModule(configs))
   write(upstream, 'public/config/local.ini', '[custom]\nvalue=preserved\n')
-  write(upstream, 'package.json', JSON.stringify({ name: 'sync-fixture', version: '1.0.0', packageManager: 'yarn@1.22.22' }) + '\n')
-  for (const path of ['.github/workflows/build.yml', 'scripts/sync-upstream.mjs', 'tests/subscription-workflows.test.mjs', 'tests/sync-upstream.test.mjs', 'e2e/fork-defaults.spec.js', 'playwright.config.js', 'wrangler.jsonc']) {
+  write(upstream, 'package.json', JSON.stringify({ name: 'sync-fixture', version: '1.0.0', packageManager: 'yarn@1.22.22', scripts: { postbuild: 'node scripts/check-cloudflare-assets.mjs' } }) + '\n')
+  for (const path of ['.github/workflows/build.yml', 'scripts/check-cloudflare-assets.mjs', 'scripts/sync-upstream.mjs', 'tests/subscription-workflows.test.mjs', 'tests/sync-upstream.test.mjs', 'e2e/fork-defaults.spec.js', 'playwright.config.js', 'wrangler.jsonc', 'netlify.toml']) {
     write(upstream, path, `trusted ${path}\n`)
   }
   write(upstream, 'shared.txt', 'original\n')
@@ -84,7 +84,7 @@ test('clean three-way candidate leaves fork HEAD untouched and uses trusted pare
   assert.equal(readFileSync(join(validatedTree, 'tests/subscription-workflows.test.mjs'), 'utf8'), 'trusted tests/subscription-workflows.test.mjs\n')
 })
 
-for (const path of ['public/config/local.ini', '.github/workflows/build.yml', 'tests/subscription-workflows.test.mjs']) {
+for (const path of ['public/config/local.ini', '.github/workflows/build.yml', 'tests/subscription-workflows.test.mjs', 'scripts/check-cloudflare-assets.mjs', 'netlify.toml']) {
   test(`nonconflicting upstream overwrite of ${path} is blocked before publishing`, t => {
     const f = fixture(t)
     const original = git(f.repo, 'rev-parse', 'HEAD')
@@ -118,8 +118,24 @@ test('upstream cannot replace the pinned package manager used by Cloudflare', t 
 
 test('ordinary package updates remain allowed when the package manager pin survives', t => {
   const f = fixture(t)
-  updateUpstream(f, 'package.json', JSON.stringify({ name: 'sync-fixture', version: '1.1.0', packageManager: 'yarn@1.22.22' }) + '\n')
+  updateUpstream(f, 'package.json', JSON.stringify({ name: 'sync-fixture', version: '1.1.0', packageManager: 'yarn@1.22.22', scripts: { postbuild: 'node scripts/check-cloudflare-assets.mjs' } }) + '\n')
   assert.equal(prepareSync(f).status, 'ready')
+})
+
+test('upstream cannot restore a redirects file that breaks Cloudflare deployment', t => {
+  const f = fixture(t)
+  updateUpstream(f, 'public/_redirects', '/* /index.html 200\n')
+  const result = prepareSync(f)
+  assert.equal(result.status, 'blocked')
+  assert.match(result.reason, /public\/_redirects/)
+})
+
+test('upstream cannot remove or replace the postbuild asset check', t => {
+  const f = fixture(t)
+  updateUpstream(f, 'package.json', JSON.stringify({ name: 'sync-fixture', packageManager: 'yarn@1.22.22', scripts: { postbuild: 'echo skipped' } }) + '\n')
+  const result = prepareSync(f)
+  assert.equal(result.status, 'blocked')
+  assert.match(result.reason, /postbuild asset check/)
 })
 
 test('merge conflicts keep master and save a review bundle and conflict list', t => {

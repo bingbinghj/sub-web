@@ -59,7 +59,25 @@ YN0028: The lockfile would have been modified by this install
 
 本仓库的自动上游同步也会保护 `packageManager` 版本，避免后续更新再次丢失这一设置。
 
-## 4. 打开网站并绑定自己的域名
+## 4. `_redirects` / Infinite loop 报错时
+
+如果 Wrangler 部署报错：
+
+```text
+Invalid _redirects configuration
+Line 2: Infinite loop detected in this rule
+```
+
+原因是旧的 `public/_redirects` 中 `/* /index.html 200` 被复制到构建产物；Cloudflare 的 HTML 地址规范化与该重写冲突，部署时被判为循环。仓库已删除该文件，Workers 通过 `wrangler.jsonc` 中的 `assets.not_found_handling = "single-page-application"` 使用原生回退。Pages 也使用原生 SPA 回退。Netlify 的同等规则已移到根目录 `netlify.toml`，保留 Netlify 部署支持。
+
+1. 打开 **Workers & Pages → 该 Worker → Settings → Build**，确认仓库为 `bingbinghj/sub-web`，生产分支为 `master`。
+2. 保存后发起**最新 `master` 的新构建**。不要仅重试旧提交的部署，也不要手动重新加入 `_redirects`。
+3. 保持构建命令 `yarn build` 和部署命令 `npx wrangler@4.171.1 deploy`。Vite 会清空旧输出，新产物不应有 `dist/_redirects`。
+4. `yarn build` 会自动运行产物检查；如果后续修改再次带入 `_redirects`，构建会明确报错，阻止发布有问题的产物。上游同步也会保护这项检查。
+
+Wrangler 的 `--dry-run` 只验证本地打包，不能代替 Cloudflare API 的部署验收；以控制台新构建的实际部署结果为准。
+
+## 5. 打开网站并绑定自己的域名
 
 构建与部署成功后，打开 Cloudflare 提供的实际 `workers.dev` 地址。
 
@@ -72,7 +90,41 @@ YN0028: The lockfile would have been modified by this install
 
 Cloudflare 托管的是订阅转换前端。生成的转换链接仍使用 `https://api.chihui.de/sub?`，默认规则仍来自 `https://raw.githubusercontent.com/bingbinghj/Rule/refs/heads/main/Full.ini`。
 
-## 5. 部署后检查
+## 6. Cloudflare 5 秒盾（可选）
+
+“5 秒盾”通常指 **Under Attack mode**，开启后 Cloudflare 会通过挑战页验证浏览器。实际等待时间和是否需要交互由 Cloudflare 决定；通过验证的浏览器可以在验证有效期内直接访问，不一定每次都显示挑战。
+
+这属于域名 zone 的安全设置，需要在 Cloudflare 控制台配置，不能通过 `wrangler.jsonc` 或上传静态文件自动开启。先按上一节绑定并验证自己的自定义域名。以下 `sub.example.com` 只是占位符，填写时替换为你的前端域名。
+
+### 只给前端入口开启 Under Attack mode
+
+1. 在 Cloudflare 首页选择前端域名所属的 zone，例如 `example.com`。这里进入的是域名设置页面。
+2. 在域名 **Overview（概述）→ Quick Actions（快速操作）** 中，保持全站 **Under Attack Mode** 关闭；接下来用规则限定保护范围。
+3. 打开 **Rules（规则）→ Overview（概述）→ Create rule（创建规则）→ Configuration Rule（配置规则）**。
+4. 为规则填写名称，例如 `sub-web-front`。在 **When incoming requests match** 选择自定义匹配条件，使用 Expression Editor 填写：
+
+```text
+(http.host eq "sub.example.com" and http.request.uri.path in {"/" "/index.html"})
+```
+
+5. 在 **Then the settings are → I'm Under Attack → Add** 添加设置，把开关切换为 **On**，点击 **Deploy（部署）**。
+6. 使用无痕窗口打开前端自定义域名，确认通过验证后页面正常。再检查页面资源、本地规则文件与生成的转换链接能正常访问。
+
+该表达式只匹配前端的 `/` 和 `/index.html` 页面入口，保留 `/assets/`、`/config.js`、`/config/*.ini` 等静态资源的正常访问，也不匹配 `api.chihui.de`。保持转换后端和订阅客户端访问的接口不受这条规则挑战，避免客户端收到 HTML 挑战页。不要同时为整个 zone 开启 Under Attack Mode，否则同 zone 的 API 仍可能受到影响。
+
+### 可选：使用 Managed Challenge
+
+也可以创建 WAF 自定义规则：选择同一个 zone，打开 **Security（安全）→ Security rules（安全规则）→ Create rule → Custom rules**，填写上面相同的表达式，把 **Choose action** 设为 **Managed Challenge**，点击 **Deploy**。Cloudflare 推荐在多数 WAF 规则中使用 Managed Challenge，让平台自动选择验证方式。使用这条规则时停用前面的 Under Attack 配置规则，避免重复挑战。
+
+### 默认域名与关闭默认入口
+
+`workers.dev` 和 `pages.dev` 属于 Cloudflare 管理的 zone，你自己的域名规则不能给这些默认地址开启自定义“5 秒盾”。Pages 使用自定义域名时，其 CNAME 还需要设置为 **Proxied（橙云）**，请求才会经过你自己的 zone 安全规则；DNS only 或外部 DNS 不会应用这些 zone 设置。
+
+若希望访问者统一从受保护的自定义域名进入，**先确认自定义域名的 HTTPS、挑战和页面全部正常**，再在仓库 `wrangler.jsonc` 的顶层增加 `"workers_dev": false`，提交到 `master` 并重新部署。控制台也可在 **该 Worker → Settings → Domains & Routes** 的 `workers.dev` 项点击 **Disable**，但必须把这个设置同步到仓库；否则下次 Wrangler 部署可能重新启用默认地址。关闭生产默认入口不会自动关闭所有预览或版本地址。
+
+Pages 可以按官方 Bulk Redirects 教程，将项目的 `pages.dev` 地址重定向到已验证的自定义域名。上面这些防护需要你实际配置并验证；仓库部署成功不会自动开启它们。
+
+## 7. 部署后检查
 
 1. 浏览器标题和页面标题均应显示「订阅转换」。
 2. 首次打开应选中「基础模式」。
@@ -82,7 +134,7 @@ Cloudflare 托管的是订阅转换前端。生成的转换链接仍使用 `http
 
 如果前端正常打开，但生成链接访问失败，检查转换后端的状态码与 CORS。前端部署成功不代表转换后端的所有请求都已经验证成功。
 
-## 6. 以后自动更新
+## 8. 以后自动更新
 
 Cloudflare 的 Git 集成监视生产分支 `master`。本仓库更新后，Cloudflare 会创建新的生产构建，无需上传文件或填写部署令牌。
 
@@ -112,7 +164,15 @@ Pages 自定义域名路径是 **该 Pages 项目 → Custom domains → Set up 
 - [Workers 构建环境与版本设置](https://developers.cloudflare.com/workers/ci-cd/builds/build-image/)
 - [Workers Git 构建](https://developers.cloudflare.com/workers/ci-cd/builds/)
 - [Workers Static Assets](https://developers.cloudflare.com/workers/static-assets/get-started/)
+- [Workers 原生 SPA 回退](https://developers.cloudflare.com/workers/static-assets/routing/advanced/html-handling/)
+- [Pages 原生 SPA 回退](https://developers.cloudflare.com/pages/configuration/serving-pages/#single-page-application-spa-rendering)
 - [Workers 自定义域名](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)
 - [Pages Git 集成](https://developers.cloudflare.com/pages/get-started/git-integration/)
 - [Pages 构建环境与 Yarn 版本设置](https://developers.cloudflare.com/pages/configuration/build-image/)
 - [Pages 自定义域名](https://developers.cloudflare.com/pages/configuration/custom-domains/)
+- [Under Attack mode 与限定范围](https://developers.cloudflare.com/fundamentals/reference/under-attack-mode/)
+- [创建配置规则](https://developers.cloudflare.com/rules/configuration-rules/create-dashboard/)
+- [创建 WAF 自定义规则](https://developers.cloudflare.com/waf/custom-rules/create-dashboard/)
+- [挑战页与 API 兼容性](https://developers.cloudflare.com/cloudflare-challenges/challenge-types/challenge-pages/)
+- [workers.dev 默认域名与禁用设置](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/)
+- [将 pages.dev 重定向到自定义域名](https://developers.cloudflare.com/pages/how-to/redirect-to-custom-domain/)

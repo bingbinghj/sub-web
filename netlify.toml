@@ -1,0 +1,9 @@
+# Netlify 的单页应用回退放在专用配置中，避免进入 Cloudflare 静态资源目录。
+[build]
+  command = "yarn build"
+  publish = "dist"
+
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200

@@ -18,6 +18,8 @@
 
 **Cloudflare 直接部署：** 在 Workers & Pages 导入 `bingbinghj/sub-web`，分支选 `master`，构建命令填 `yarn build`，部署命令填 `npx wrangler@4.171.1 deploy`；构建变量设置 `NODE_VERSION=24`、`YARN_VERSION=1.22.22`。无需配置 Cloudflare API 令牌。仓库已经固定 Yarn 1，避免 Cloudflare 默认 Yarn 4 迁移锁文件导致 `YN0028`。
 
+Cloudflare 使用原生 SPA 回退，Netlify 的回退规则单独保存在 `netlify.toml`，避免 `_redirects` 循环导致部署失败。自定义域名的「5 秒盾」配置见 [Cloudflare 防护教程](docs/cloudflare.md#6-cloudflare-5-秒盾可选)；需要在域名安全设置中开启。
+
 ## ✨ 特性
 
 - 基于 Vue 3 + Element Plus 的现代化界面
@@ -259,6 +261,8 @@ server {
 - **Build command**: `yarn build`
 - **Publish directory**: `dist`
 - **Node version**: `24`
+
+仓库根目录 `netlify.toml` 已配置构建、发布目录和 SPA 回退；不要将这些规则写回 `public/_redirects`。
 
 如果需要子路径部署，在 `netlify.toml` 中设置 `build.command = "yarn build --base=/子路径/"`，并确保发布目录与 base 匹配。
 

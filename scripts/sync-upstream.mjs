@@ -10,12 +10,15 @@ const baseRef = 'refs/upstream-sync/base'
 const shaPattern = /^[a-f0-9]{40}$/
 const protectedPaths = [
   '.github/workflows',
+  'scripts/check-cloudflare-assets.mjs',
   'scripts/sync-upstream.mjs',
   'tests/subscription-workflows.test.mjs',
   'tests/sync-upstream.test.mjs',
   'e2e/fork-defaults.spec.js',
   'playwright.config.js',
-  'wrangler.jsonc'
+  'wrangler.jsonc',
+  'netlify.toml',
+  'public/_redirects'
 ]
 
 function git(repo, args, allowFailure = false) {
@@ -138,6 +141,10 @@ export function assertCandidatePreservesFork(repo, base, candidate) {
   const nextPackage = JSON.parse(git(repo, ['show', `${candidate}:package.json`]).stdout)
   if (previousPackage.packageManager && nextPackage.packageManager !== previousPackage.packageManager) {
     throw new Error('Fork package manager version changed or disappeared')
+  }
+  // 构建结束后检查 Cloudflare 产物，防止上游更新绕过部署兼容性检查。
+  if (previousPackage.scripts?.postbuild && nextPackage.scripts?.postbuild !== previousPackage.scripts.postbuild) {
+    throw new Error('Fork postbuild asset check changed or disappeared')
   }
   const rules = git(repo, ['ls-tree', '-r', '--name-only', base, '--', 'public/config/']).stdout.trim().split('\n').filter(Boolean)
   if (rules.length) {
