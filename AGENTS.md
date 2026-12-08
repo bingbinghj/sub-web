@@ -9,6 +9,7 @@ Vue 3 + Vite 8 SPA with Element Plus. Keep changes small, follow existing patter
 - UI: Element Plus 2 (icons via `@element-plus/icons-vue`)
 - Router: Vue Router 4 (`createWebHistory`, base from `import.meta.env.BASE_URL`)
 - Node: 24.x
+- Package manager: Yarn Classic 1.22.22, pinned by `package.json#packageManager`. Cloudflare builds must use `YARN_VERSION=1.22.22`; preserve the Yarn 1 lockfile.
 - Regression tests use Node’s built-in test runner with the existing Vite loader; no additional test dependency
 - E2E tests use `@playwright/test` (Chromium only) against the production build served by `vite preview`
 

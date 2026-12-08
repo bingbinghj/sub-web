@@ -16,6 +16,8 @@
 - 保留 fork 的 ACL4SSR、universal、customized、Special 和本地规则选项。
 - 支持 Cloudflare Pages、Workers 静态资源部署，以及通过测试后自动同步上游。操作步骤见 [Cloudflare 部署与自动更新](docs/cloudflare.md)。
 
+**Cloudflare 直接部署：** 在 Workers & Pages 导入 `bingbinghj/sub-web`，分支选 `master`，构建命令填 `yarn build`，部署命令填 `npx wrangler@4.171.1 deploy`；构建变量设置 `NODE_VERSION=24`、`YARN_VERSION=1.22.22`。无需配置 Cloudflare API 令牌。仓库已经固定 Yarn 1，避免 Cloudflare 默认 Yarn 4 迁移锁文件导致 `YN0028`。
+
 ## ✨ 特性
 
 - 基于 Vue 3 + Element Plus 的现代化界面

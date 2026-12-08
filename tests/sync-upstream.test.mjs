@@ -36,6 +36,7 @@ function fixture(t) {
   git(upstream, 'config', 'core.autocrlf', 'false')
   write(upstream, 'src/config/remote-configs.js', configModule(configs))
   write(upstream, 'public/config/local.ini', '[custom]\nvalue=preserved\n')
+  write(upstream, 'package.json', JSON.stringify({ name: 'sync-fixture', version: '1.0.0', packageManager: 'yarn@1.22.22' }) + '\n')
   for (const path of ['.github/workflows/build.yml', 'scripts/sync-upstream.mjs', 'tests/subscription-workflows.test.mjs', 'tests/sync-upstream.test.mjs', 'e2e/fork-defaults.spec.js', 'playwright.config.js', 'wrangler.jsonc']) {
     write(upstream, path, `trusted ${path}\n`)
   }
@@ -104,6 +105,20 @@ test('loss of a remote option is blocked and added remote options can merge', t 
 test('an upstream remote option addition is accepted', t => {
   const f = fixture(t)
   updateUpstream(f, 'src/config/remote-configs.js', configModule([...configs, { label: 'upstream', options: [{ label: 'new', value: 'new.ini' }] }]))
+  assert.equal(prepareSync(f).status, 'ready')
+})
+
+test('upstream cannot replace the pinned package manager used by Cloudflare', t => {
+  const f = fixture(t)
+  updateUpstream(f, 'package.json', JSON.stringify({ name: 'sync-fixture', packageManager: 'yarn@4.18.1' }) + '\n')
+  const result = prepareSync(f)
+  assert.equal(result.status, 'blocked')
+  assert.match(result.reason, /package manager version/)
+})
+
+test('ordinary package updates remain allowed when the package manager pin survives', t => {
+  const f = fixture(t)
+  updateUpstream(f, 'package.json', JSON.stringify({ name: 'sync-fixture', version: '1.1.0', packageManager: 'yarn@1.22.22' }) + '\n')
   assert.equal(prepareSync(f).status, 'ready')
 })
 

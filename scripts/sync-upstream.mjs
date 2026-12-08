@@ -133,6 +133,12 @@ export function assertCandidatePreservesFork(repo, base, candidate) {
   if (!shaPattern.test(base) || !shaPattern.test(candidate)) throw new Error('Invalid commit identifier')
   const protectedChanges = git(repo, ['diff', '--name-only', base, candidate, '--', ...protectedPaths]).stdout.trim()
   if (protectedChanges) throw new Error(`Protected workflow, deployment, or contract changed:\n${protectedChanges}`)
+  // 保留 Cloudflare 直接构建所需的包管理器版本，避免上游合并后再次用 Yarn 4 迁移锁文件。
+  const previousPackage = JSON.parse(git(repo, ['show', `${base}:package.json`]).stdout)
+  const nextPackage = JSON.parse(git(repo, ['show', `${candidate}:package.json`]).stdout)
+  if (previousPackage.packageManager && nextPackage.packageManager !== previousPackage.packageManager) {
+    throw new Error('Fork package manager version changed or disappeared')
+  }
   const rules = git(repo, ['ls-tree', '-r', '--name-only', base, '--', 'public/config/']).stdout.trim().split('\n').filter(Boolean)
   if (rules.length) {
     const changedRules = git(repo, ['diff', '--name-only', base, candidate, '--', ...rules]).stdout.trim()
