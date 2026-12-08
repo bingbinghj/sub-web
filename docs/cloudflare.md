@@ -112,6 +112,8 @@ Cloudflare 托管的是订阅转换前端。生成的转换链接仍使用 `http
 
 该表达式只匹配前端的 `/` 和 `/index.html` 页面入口，保留 `/assets/`、`/config.js`、`/config/*.ini` 等静态资源的正常访问，也不匹配 `api.chihui.de`。保持转换后端和订阅客户端访问的接口不受这条规则挑战，避免客户端收到 HTML 挑战页。不要同时为整个 zone 开启 Under Attack Mode，否则同 zone 的 API 仍可能受到影响。
 
+这是入口挑战，不是全站访问控制：Workers 的 SPA 回退可能在其他导航路径返回同一个页面。若需要覆盖前端域名的全部路径，可将表达式改为 `(http.host eq "sub.example.com")`；这仍不匹配转换后端，但会覆盖前端托管的规则文件，非浏览器读取这些文件可能遇到挑战，必须先验证实际使用的转换规则与客户端访问。
+
 ### 可选：使用 Managed Challenge
 
 也可以创建 WAF 自定义规则：选择同一个 zone，打开 **Security（安全）→ Security rules（安全规则）→ Create rule → Custom rules**，填写上面相同的表达式，把 **Choose action** 设为 **Managed Challenge**，点击 **Deploy**。Cloudflare 推荐在多数 WAF 规则中使用 Managed Challenge，让平台自动选择验证方式。使用这条规则时停用前面的 Under Attack 配置规则，避免重复挑战。
